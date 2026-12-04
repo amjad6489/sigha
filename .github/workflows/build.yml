@@ -1,0 +1,68 @@
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Build app
+        run: >
+          pyinstaller --noconfirm --windowed --name Sigha --icon assets/icon.ico
+          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif
+          --collect-submodules pdf2docx --hidden-import win32com.client --hidden-import pythoncom
+          run.py
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $env:SIGHA_VERSION = "${{ github.ref_name }}".TrimStart("v")
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc installer\sigha.iss
+          Compress-Archive -Path dist\Sigha -DestinationPath dist\Sigha-Portable.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "dist/Sigha-*" }
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Build app
+        run: >
+          pyinstaller --noconfirm --windowed --name Sigha --icon assets/icon.icns
+          --osx-bundle-identifier app.sigha
+          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif
+          --collect-submodules pdf2docx run.py
+      - run: cd dist && ditto -c -k --keepParent Sigha.app Sigha-mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: dist/Sigha-mac.zip }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          name: صِيغة ${{ github.ref_name }}
+          body: |
+            **صِيغة** — أداة عائمة لتحويل الملفات. من تصميم أمجد الردادي.
+            - ويندوز: حمّل `Sigha-Setup.exe` وثبّته.
+            - ماك: حمّل `Sigha-mac.zip`، فكّه، وانقل التطبيق إلى مجلد التطبيقات، ثم افتحه بالزر الأيمن ← فتح.

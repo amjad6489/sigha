@@ -14,7 +14,7 @@ shift = float(sys.argv[4]) if len(sys.argv) > 4 else 0.0
 out.mkdir(parents=True, exist_ok=True)
 fid = QFontDatabase.addApplicationFont(font_file)
 family = QFontDatabase.applicationFontFamilies(fid)[0]
-S = 1024
+S = 1024  # الافتراضي: make_icons.py assets/fonts/ArefRuqaa-Bold.ttf assets 0.43 -0.03
 img = QImage(S, S, QImage.Format_ARGB32)
 img.fill(Qt.transparent)
 p = QPainter(img)
@@ -35,6 +35,7 @@ f = QFont(family)
 f.setPixelSize(int(S * scale))
 path = QPainterPath()
 path.addText(0, 0, f, "صيغة")
+path.setFillRule(Qt.WindingFill)
 b = path.boundingRect()
 path.translate(S / 2 - b.center().x(), S / 2 - b.center().y() + S * shift)
 p.setBrush(QColor(15, 23, 42, 60))

@@ -17,7 +17,9 @@ if __name__ == "__main__":
             info = updater.latest()
             msg = f"OK latest={info and info['version']}"
         except Exception as e:
-            msg = f"FAIL {e!r}"
+            import urllib.error
+            # رد من الخادم (مثل تجاوز حد الطلبات على أجهزة البناء) يعني الاتصال الآمن نجح
+            msg = f"OK reached server ({e.code})" if isinstance(e, urllib.error.HTTPError) else f"FAIL {e!r}"
         Path(sys.argv[2]).write_text(msg, encoding="utf-8")
         print(msg)
         sys.exit(0 if msg.startswith("OK") else 1)

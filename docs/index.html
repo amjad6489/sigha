@@ -53,8 +53,9 @@
   <footer>صِيغة · من تصميم أمجد الردادي</footer>
 </main>
 <script>
-  // عدد التحميلات من GitHub (رقم عام، بدون أي بيانات عن المحمّلين)
-  fetch("https://api.github.com/repos/amjad6489/sigha/releases?per_page=100")
+  // عدد التحميلات مخفي عن الزوار. لإظهاره لاحقًا غيّر false إلى true
+  const SHOW_COUNT = false;
+  if (SHOW_COUNT) fetch("https://api.github.com/repos/amjad6489/sigha/releases?per_page=100")
     .then(r => r.json())
     .then(rs => {
       let n = 0;

@@ -542,8 +542,52 @@ def _office_com(f: Path, dst: Path):
         pythoncom.CoUninitialize()
 
 
+_PPT_EXT = {".ppt", ".pptx", ".pps", ".ppsx", ".pptm", ".odp"}
+
+
+def _powerpoint_mac(f: Path, dst: Path) -> bool:
+    """على الماك: يصدّر العرض بـ PowerPoint نفسه إن وُجد، فتبقى الخطوط والتنسيق كما صممها صاحبها.
+    يعمل داخل مجلد PowerPoint الخاص (لأنه تطبيق محمي) ولا يلمس أي عرض مفتوح غير نسخته."""
+    app = Path("/Applications/Microsoft PowerPoint.app")
+    if sys.platform != "darwin" or f.suffix.lower() not in _PPT_EXT or not app.exists():
+        return False
+    import uuid
+    box = Path.home() / "Library/Containers/com.microsoft.Powerpoint/Data/tmp" / f"sigha_{uuid.uuid4().hex[:8]}"
+    try:
+        box.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    src, out = box / f"sigha_{uuid.uuid4().hex[:6]}{f.suffix.lower()}", box / "out.pdf"
+    try:
+        shutil.copy(f, src)
+        esc = lambda x: str(x).replace("\\", "\\\\").replace('"', '\\"')
+        script = f'''
+set wasRunning to application "Microsoft PowerPoint" is running
+with timeout of 900 seconds
+  tell application "Microsoft PowerPoint"
+    open POSIX file "{esc(src)}"
+    set p to active presentation
+    if name of p is not "{src.name}" then error "wrong presentation"
+    save p in POSIX file "{esc(out)}" as save as PDF
+    close p saving no
+    if not wasRunning and (count of presentations) is 0 then quit
+  end tell
+end timeout'''
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=960)
+        if out.exists() and out.stat().st_size > 0:
+            shutil.move(str(out), dst)
+            return True
+        return False
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(box, ignore_errors=True)
+
+
 def office_pdf(f: Path, dst: Path) -> Path:
-    """يحول ملف أوفيس إلى PDF: بأوفيس نفسه على ويندوز، وإلا LibreOffice."""
+    """يحول ملف أوفيس إلى PDF: بأوفيس نفسه (ويندوز، وPowerPoint على الماك)، وإلا LibreOffice."""
+    if _powerpoint_mac(f, dst):
+        return dst
     if sys.platform == "win32":
         try:
             _office_com(f.resolve(), dst.resolve())

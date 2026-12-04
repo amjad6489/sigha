@@ -67,6 +67,12 @@ jobs:
           --osx-bundle-identifier app.sigha
           --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif --collect-data certifi
           --collect-submodules pdf2docx run.py
+      - name: Allow controlling PowerPoint (for exact PDF export)
+        run: |
+          plutil -insert NSAppleEventsUsageDescription -string "يستخدم PowerPoint لتحويل العروض إلى PDF بخطوطها الأصلية." dist/Sigha.app/Contents/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$(python -c 'import sigha;print(sigha.__version__)')" dist/Sigha.app/Contents/Info.plist
+          codesign --force --deep -s - dist/Sigha.app
+          codesign --verify --deep dist/Sigha.app && plutil -p dist/Sigha.app/Contents/Info.plist | grep -E "AppleEvents|ShortVersion"
       - name: Update check works without system certificates
         env: { SSL_CERT_FILE: /nonexistent.pem, SSL_CERT_DIR: /nonexistent }
         run: dist/Sigha.app/Contents/MacOS/Sigha --netcheck "$RUNNER_TEMP/net.txt"

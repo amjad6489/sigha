@@ -2,6 +2,7 @@ name: build
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -22,6 +23,23 @@ jobs:
           --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif
           --collect-submodules pdf2docx --hidden-import win32com.client --hidden-import pythoncom
           run.py
+      - name: Install LibreOffice (for Office test files)
+        run: choco install libreoffice-fresh -y --no-progress
+      - name: Self-test on Windows
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Program Files\LibreOffice\program;" + $env:PATH
+          $p = Start-Process dist\Sigha\Sigha.exe -ArgumentList "--selftest", "$PWD\selftest", "$PWD\tests" -Wait -PassThru
+          Get-Content selftest\report.txt -Encoding UTF8
+          $s = Start-Process dist\Sigha\Sigha.exe -ArgumentList "--shots", "$PWD\selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-selftest
+          path: |
+            selftest/*.png
+            selftest/report.txt
       - name: Build installer
         shell: pwsh
         run: |

@@ -8,11 +8,11 @@ from pathlib import Path
 
 from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPropertyAnimation, QRectF, QSettings, QSize, Qt,
                             QThread, QTimer, QUrl, Signal, Property)
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QFontDatabase, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect,
-                               QHBoxLayout, QInputDialog, QLabel, QMenu, QPushButton, QScrollArea,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import __version__, converters as cv
@@ -68,6 +68,8 @@ class Worker(QObject):
         try:
             outs = cv.run_action(self.action, self.files, lambda v, m: self.progress.emit(v, m), self.answer)
             self.done.emit(outs)
+        except cv.Cancelled:
+            self.failed.emit("__cancel__")
         except Exception as e:  # noqa
             self.failed.emit(str(e) or e.__class__.__name__)
 
@@ -80,6 +82,7 @@ class Bubble(QWidget):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.settings = settings
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setAcceptDrops(True)
         s = self.SIZE + self.MARGIN * 2
         self.setFixedSize(s, s)
@@ -208,6 +211,8 @@ class Bubble(QWidget):
                 self.settings.setValue("pos", self.pos())
             elif self.busy is None:
                 self.pick_files()
+            else:
+                self.show_progress()
         self._drag_off = None
 
     def contextMenuEvent(self, e):
@@ -216,6 +221,9 @@ class Bubble(QWidget):
     def app_menu(self):
         m = QMenu(self)
         m.setLayoutDirection(Qt.RightToLeft)
+        if self.busy is not None:
+            m.addAction("إلغاء العملية الجارية", cv.CANCEL.set)
+            m.addSeparator()
         m.addAction("اختيار ملفات…", self.pick_files)
         m.addSeparator()
         st = QAction("التشغيل مع بدء الجهاز", m, checkable=True)
@@ -242,17 +250,24 @@ class Bubble(QWidget):
             return
         if self.panel:
             self.panel.close()
+        if self.toast:
+            self.toast.close()
         self.panel = ActionPanel(self, files)
         self.panel.chosen.connect(lambda a: self.start(a, files))
         self.panel.show_near(self)
+        self.raise_()
 
     def start(self, action, files):
         answer = None
         if action.ask:
             dlg = QInputDialog(None)
+            dlg.setWindowFlag(Qt.WindowStaysOnTopHint)
             dlg.setLayoutDirection(Qt.RightToLeft)
-            dlg.setWindowTitle(action.label.rstrip("…"))
-            dlg.setLabelText(action.ask)
+            dlg.setStyleSheet(PANEL_CSS)
+            dlg.setWindowTitle(cv.label_for(action, files).rstrip("…"))
+            dlg.setLabelText(cv.adapt(action.ask, files))
+            if "كلمة المرور" in action.ask:
+                dlg.setTextEchoMode(QLineEdit.Password)
             dlg.setOkButtonText("تنفيذ")
             dlg.setCancelButtonText("إلغاء")
             if not dlg.exec() or not dlg.textValue().strip():
@@ -270,6 +285,7 @@ class Bubble(QWidget):
         self.worker.done.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
         self.before = sum(size_of(f) for f in files)
+        self.current = cv.label_for(action, files).rstrip("…")
         self.thread.start()
 
     def on_progress(self, v, msg):
@@ -295,7 +311,17 @@ class Bubble(QWidget):
     def on_failed(self, msg):
         self.busy = None
         self.update()
-        self.show_toast("تعذّر التنفيذ", None, detail=msg[:300], error=True)
+        if msg == "__cancel__":
+            self.show_toast("أُلغيت العملية", None)
+        else:
+            self.show_toast("تعذّر التنفيذ", None, detail=msg[:300], error=True)
+
+    def show_progress(self):
+        if self.toast:
+            self.toast.close()
+        self.toast = Toast(f"جارٍ التنفيذ: {getattr(self, 'current', '')}", "", None,
+                           cancel=lambda: cv.CANCEL.set())
+        self.toast.show_near(self)
 
     def show_toast(self, title, path, detail="", error=False):
         if self.toast:
@@ -305,6 +331,11 @@ class Bubble(QWidget):
 
 
 # ------------------------------------------------------------------ قائمة الخيارات
+GROUP_ICON = {"تحويل الصيغة": "🔄", "لقطات": "📸", "الجودة والحجم": "🗜️", "فصل ودمج": "✂️", "ضغط وفك": "📦"}
+KIND_ICON = {"img": "🖼️", "pdf": "📄", "vid": "🎬", "aud": "🎵", "office": "📊", "zip": "📦", "other": "📁"}
+KIND_COLOR = {"img": "#DCFCE7", "pdf": "#FEE2E2", "vid": "#E0E7FF", "aud": "#FEF3C7", "office": "#DBEAFE",
+              "zip": "#F3E8FF", "other": "#E2E8F0"}
+
 PANEL_CSS = f"""
 #card {{ background: {CARD}; border-radius: 18px; }}
 QLabel#title {{ color: {INK}; font-size: 15px; font-weight: 700; }}
@@ -325,8 +356,16 @@ QPushButton#close:hover {{ color: {INK}; }}
 QPushButton#primary {{ background: #6366F1; color: white; border: none; border-radius: 9px;
     padding: 7px 14px; font-weight: 700; }}
 QPushButton#primary:hover {{ background: #4F46E5; }}
+QLabel#chip {{ border-radius: 12px; font-size: 20px; }}
+QPushButton#danger {{ background: #FEE2E2; color: #B91C1C; border: none; border-radius: 9px; padding: 7px 14px;
+    font-weight: 700; }}
+QPushButton#danger:hover {{ background: #FECACA; }}
+QDialog {{ background: white; }}
 QLineEdit {{ border: 1px solid #CBD5E1; border-radius: 9px; padding: 8px; font-size: 13px; }}
 """
+
+
+POPUP = Qt.Tool if sys.platform == "darwin" else Qt.Popup  # الماك يخفي النوافذ المنبثقة لما يكون Finder نشط
 
 
 class Card(QWidget):
@@ -335,6 +374,7 @@ class Card(QWidget):
     def __init__(self, flags=Qt.Popup):
         super().__init__(None, flags | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setLayoutDirection(Qt.RightToLeft)
         self.setStyleSheet(PANEL_CSS)
@@ -347,6 +387,12 @@ class Card(QWidget):
         self.body = QVBoxLayout(self.card)
         self.body.setContentsMargins(14, 12, 14, 12)
         self.body.setSpacing(4)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(e)
 
     def show_near(self, bubble: QWidget):
         self.adjustSize()
@@ -363,19 +409,30 @@ class ActionPanel(Card):
     chosen = Signal(object)
 
     def __init__(self, bubble, files: list[Path]):
-        super().__init__(Qt.Popup)
+        super().__init__(POPUP)
         kinds = {cv.kind_of(f) for f in files}
-        kind = cv.KIND_NAMES[kinds.pop()] if len(kinds) == 1 else "ملفات مختلفة"
+        k1 = kinds.pop() if len(kinds) == 1 else "other"
+        kind = cv.KIND_NAMES[k1] if not kinds else "ملفات مختلفة"
         head = QHBoxLayout()
-        t = QLabel(files[0].name if len(files) == 1 else f"{len(files)} ملفات · {kind}", objectName="title")
-        t.setMaximumWidth(250)
-        t.setText(t.fontMetrics().elidedText(t.text(), Qt.ElideMiddle, 250))
-        head.addWidget(t, 1)
+        head.setSpacing(10)
+        chip = QLabel(KIND_ICON.get(k1, "📁"), objectName="chip")
+        chip.setAlignment(Qt.AlignCenter)
+        chip.setFixedSize(42, 42)
+        chip.setStyleSheet(f"background:{KIND_COLOR.get(k1, '#E2E8F0')};")
+        head.addWidget(chip)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        t = QLabel(objectName="title")
+        name = files[0].name if len(files) == 1 else f"{len(files)} ملفات"
+        t.setText(t.fontMetrics().elidedText(name, Qt.ElideMiddle, 200))
+        col.addWidget(t)
+        col.addWidget(QLabel(f"{kind} · {human(sum(size_of(f) for f in files))}", objectName="sub"))
+        head.addLayout(col, 1)
         x = QPushButton("✕", objectName="close", cursor=Qt.PointingHandCursor)
         x.clicked.connect(self.close)
-        head.addWidget(x)
+        head.addWidget(x, 0, Qt.AlignTop)
         self.body.addLayout(head)
-        self.body.addWidget(QLabel(f"{kind} · {human(sum(size_of(f) for f in files))}", objectName="sub"))
+        self.body.addSpacing(4)
 
         acts = cv.actions_for(files)
         inner = QWidget()
@@ -388,9 +445,9 @@ class ActionPanel(Card):
             ga = [a for a in acts if a.group == g]
             if not ga:
                 continue
-            lay.addWidget(QLabel(g, objectName="group"))
+            lay.addWidget(QLabel(f"{GROUP_ICON.get(g, '')}  {g}", objectName="group"))
             for a in ga:
-                b = QPushButton(a.label, objectName="act", cursor=Qt.PointingHandCursor)
+                b = QPushButton(cv.label_for(a, files), objectName="act", cursor=Qt.PointingHandCursor)
                 b.clicked.connect(lambda _=False, a=a: (self.close(), self.chosen.emit(a)))
                 lay.addWidget(b)
         sc = QScrollArea()
@@ -398,15 +455,15 @@ class ActionPanel(Card):
         sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sc.setWidget(inner)
         inner.adjustSize()
-        sc.setFixedHeight(min(inner.sizeHint().height() + 4, 520))
-        sc.setFixedWidth(280)
+        sc.setFixedHeight(min(inner.sizeHint().height() + 4, 540))
+        sc.setFixedWidth(300)
         self.body.addWidget(sc)
         self.body.addSpacing(6)
         self.body.addWidget(QLabel(f"{APP_NAME} · من تصميم {AUTHOR}", objectName="credit"), 0, Qt.AlignCenter)
 
 
 class Toast(Card):
-    def __init__(self, title, detail, path: Path | None, error=False):
+    def __init__(self, title, detail, path: Path | None, error=False, cancel=None):
         super().__init__(Qt.Tool)
         t = QLabel(title, objectName="title")
         if error:
@@ -425,6 +482,10 @@ class Toast(Card):
             o = QPushButton("فتح الملف", objectName="act", cursor=Qt.PointingHandCursor)
             o.clicked.connect(lambda: (QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))), self.close()))
             row.addWidget(o)
+        if cancel:
+            k = QPushButton("إلغاء العملية", objectName="danger", cursor=Qt.PointingHandCursor)
+            k.clicked.connect(lambda: (cancel(), self.close()))
+            row.addWidget(k)
         c = QPushButton("إغلاق", objectName="act", cursor=Qt.PointingHandCursor)
         c.clicked.connect(self.close)
         row.addWidget(c)
@@ -547,6 +608,21 @@ def set_autostart(on: bool):
 
 
 # ------------------------------------------------------------------ البداية
+def load_fonts(app):
+    fam = None
+    for fn in ("Cairo-Regular.ttf", "Cairo-Bold.ttf"):
+        fp = res("fonts/" + fn)
+        if fp:
+            ids = QFontDatabase.addApplicationFont(fp)
+            fam = fam or (QFontDatabase.applicationFontFamilies(ids) or [None])[0]
+    if fam:
+        f = QFont(fam, 10)
+        f.setHintingPreference(QFont.PreferNoHinting)
+        app.setFont(f)
+    elif sys.platform == "win32":
+        app.setFont(QFont("Segoe UI", 9))
+
+
 def main():
     if sys.stdout is None or sys.stderr is None:  # نسخة النوافذ بدون كونسول
         sys.stdout = sys.stderr = open(os.devnull, "w")
@@ -556,8 +632,7 @@ def main():
     app.setOrganizationName("AmjadAlraddadi")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
-    if sys.platform == "win32":
-        app.setFont(QFont("Segoe UI", 9))
+    load_fonts(app)
 
     files = [a for a in sys.argv[1:] if os.path.exists(a)]
     # نسخة وحدة فقط: لو الأداة شغالة نرسل لها الملفات ونطلع

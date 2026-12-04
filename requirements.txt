@@ -1,0 +1,8 @@
+PySide6>=6.7
+pymupdf>=1.24
+pillow>=10
+pillow-heif>=0.16
+pypdf>=4
+imageio-ffmpeg>=0.5
+pdf2docx>=0.5.8
+pywin32>=306; sys_platform == "win32"

@@ -115,6 +115,11 @@ def shots(out: Path) -> int:
     t.show()
     qa.processEvents()
     t.grab().save(str(out / "3_toast.png"))
+    u = A.UpdateCard({"version": "1.2.0", "notes": "• تحويل الصور أسرع\n• إصلاح مشكلة في ضغط الفيديو",
+                      "setup_url": "x"}, lambda i: None)
+    u.show()
+    qa.processEvents()
+    u.grab().save(str(out / "5_update.png"))
     w = A.WelcomeDialog(st)
     w.show()
     qa.processEvents()

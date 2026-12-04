@@ -74,13 +74,14 @@ jobs:
     needs: [windows, mac]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/*
+          files: |
+            out/Sigha-Setup.exe
+            out/Sigha-Portable.zip
+            out/Sigha-mac.zip
           name: صِيغة ${{ github.ref_name }}
-          body: |
-            **صِيغة** — أداة عائمة لتحويل الملفات. من تصميم أمجد الردادي.
-            - ويندوز: حمّل `Sigha-Setup.exe` وثبّته.
-            - ماك: حمّل `Sigha-mac.zip`، فكّه، وانقل التطبيق إلى مجلد التطبيقات، ثم افتحه بالزر الأيمن ← فتح.
+          body_path: notes.md

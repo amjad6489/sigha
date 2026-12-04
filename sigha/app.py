@@ -15,7 +15,10 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGrap
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import __version__, converters as cv
+import threading
+from datetime import date
+
+from . import __version__, converters as cv, updater
 from .config import APP_NAME, APP_NAME_EN, AUTHOR, HOME_URL
 
 C1, C2 = QColor("#0EA5E9"), QColor("#6366F1")
@@ -72,6 +75,15 @@ class Worker(QObject):
             self.failed.emit("__cancel__")
         except Exception as e:  # noqa
             self.failed.emit(str(e) or e.__class__.__name__)
+
+
+class Bridge(QObject):
+    """ينقل نتائج الخيوط الخلفية لواجهة البرنامج بأمان."""
+    found = Signal(object)
+    nothing = Signal(bool)
+    progress = Signal(float, str)
+    failed = Signal(str)
+    ready = Signal(str)
 
 
 # ------------------------------------------------------------------ الفقاعة العائمة
@@ -230,6 +242,7 @@ class Bubble(QWidget):
         st.setChecked(autostart_enabled())
         st.toggled.connect(set_autostart)
         m.addAction(st)
+        m.addAction("البحث عن تحديثات", lambda: self.check_updates(manual=True))
         m.addAction(f"عن {APP_NAME}", lambda: AboutDialog(self).exec())
         m.addSeparator()
         m.addAction("إغلاق", QApplication.quit)
@@ -322,6 +335,59 @@ class Bubble(QWidget):
         self.toast = Toast(f"جارٍ التنفيذ: {getattr(self, 'current', '')}", "", None,
                            cancel=lambda: cv.CANCEL.set())
         self.toast.show_near(self)
+
+    # --- التحديثات
+    def check_updates(self, manual=False):
+        if not hasattr(self, "bridge"):
+            self.bridge = Bridge()
+            self.bridge.found.connect(self.on_update)
+            self.bridge.nothing.connect(lambda m: m and self.show_toast("عندك آخر إصدار ✓", None,
+                                                                         detail=f"{APP_NAME} {__version__}"))
+            self.bridge.progress.connect(self.on_progress)
+            self.bridge.failed.connect(self.on_failed)
+            self.bridge.ready.connect(self.on_update_ready)
+        self.settings.setValue("update_check", date.today().isoformat())
+
+        def work():
+            try:
+                info = updater.latest()
+            except Exception:
+                if manual:
+                    self.bridge.failed.emit("تعذّر الاتصال، تأكد من الإنترنت ثم حاول مرة أخرى")
+                return
+            if info:
+                self.bridge.found.emit(info)
+            else:
+                self.bridge.nothing.emit(manual)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_update(self, info):
+        if self.toast:
+            self.toast.close()
+        self.toast = UpdateCard(info, self.install_update)
+        self.toast.show_near(self)
+
+    def install_update(self, info):
+        if not (updater.can_self_install() and info.get("setup_url")):
+            QDesktopServices.openUrl(QUrl(updater.PAGE))
+            return
+        self.busy = (0.0, "")
+        self.current = "تحميل التحديث"
+        self.update()
+
+        def work():
+            try:
+                setup = updater.download(info["setup_url"], lambda v, m: self.bridge.progress.emit(v, m))
+                self.bridge.ready.emit(str(setup))
+            except Exception as e:
+                self.bridge.failed.emit(str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_update_ready(self, setup):
+        self.busy = (1.0, "")
+        self.update()
+        updater.run_installer(Path(setup))
+        QTimer.singleShot(300, QApplication.quit)
 
     def show_toast(self, title, path, detail="", error=False):
         if self.toast:
@@ -492,6 +558,32 @@ class Toast(Card):
         self.body.addSpacing(6)
         self.body.addLayout(row)
         QTimer.singleShot(12000 if error else 9000, self.close)
+
+
+class UpdateCard(Card):
+    def __init__(self, info, on_install):
+        super().__init__(Qt.Tool)
+        self.card.setMinimumWidth(290)
+        t = QLabel(f"تحديث جديد: {APP_NAME} {info['version']}", objectName="title")
+        self.body.addWidget(t)
+        self.body.addWidget(QLabel(f"النسخة الحالية {__version__}", objectName="sub"))
+        if info.get("notes"):
+            self.body.addSpacing(4)
+            n = QLabel("الجديد:\n" + info["notes"])
+            n.setWordWrap(True)
+            n.setMaximumWidth(300)
+            n.setStyleSheet(f"color:{INK}; font-size:12px;")
+            self.body.addWidget(n)
+        row = QHBoxLayout()
+        go = QPushButton("حدّث الآن" if updater.can_self_install() else "صفحة التحميل", objectName="primary",
+                         cursor=Qt.PointingHandCursor)
+        go.clicked.connect(lambda: (self.close(), on_install(info)))
+        row.addWidget(go)
+        later = QPushButton("لاحقًا", objectName="act", cursor=Qt.PointingHandCursor)
+        later.clicked.connect(self.close)
+        row.addWidget(later)
+        self.body.addSpacing(8)
+        self.body.addLayout(row)
 
 
 # ------------------------------------------------------------------ نوافذ
@@ -679,4 +771,11 @@ def main():
 
     if files:
         QTimer.singleShot(300, lambda: bubble.open_files([Path(f) for f in files]))
+    if settings.value("update_check", "") != date.today().isoformat():
+        QTimer.singleShot(8000, lambda: bubble.check_updates(manual=False))
+    # لو الجهاز يبقى شغال أيام، نفحص مرة كل يوم
+    daily = QTimer(app)
+    daily.timeout.connect(lambda: settings.value("update_check", "") != date.today().isoformat()
+                          and bubble.check_updates(manual=False))
+    daily.start(3 * 3600 * 1000)
     return app.exec()

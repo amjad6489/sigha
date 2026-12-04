@@ -44,6 +44,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Sigha.exe"; Description: "{cm:LaunchProgram,صيغة}"; Flags: nowait postinstall skipifsilent
+; بعد التحديث التلقائي (تثبيت صامت) تفتح الأداة من جديد
+Filename: "{app}\Sigha.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/IM Sigha.exe /F"; Flags: runhidden; RunOnceId: "KillSigha"

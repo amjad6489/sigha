@@ -11,8 +11,8 @@ from pathlib import Path
 
 from . import converters as cv
 
-ANSWERS = {"pdf_extract": "1-2, 4", "pdf_delete": "2", "vid_shot_at": "0:05", "office_extract": "1-2",
-           "office_shot_n": "2", "pdf_shot_n": "3", "pdf_lock": "1234", "vid_trim": "0:02-0:06",
+ANSWERS = {"pdf_extract": "1-2, 4", "pdf_delete": "2", "vid_pick": "1.5,5", "office_extract": "1-2",
+           "office_shot_n": "1,2", "pdf_shot_n": "1,3", "pdf_lock": "1234", "vid_trim": "2-6.5", "vid_gif_range": "1-3", "pdf_rotate_pick": "1,3",
            "aud_trim": "1-4", "img_width": "800"}
 
 
@@ -59,9 +59,16 @@ def run(out: Path, office_dir: Path | None = None) -> int:
         for a in cv.actions_for([f]):
             if a.id in ("unzip",):
                 continue
+            ans = ANSWERS.get(a.id)
+            if a.id == "images_pick":
+                imgs = cv.images_inside(f, out / "tmp_imgs" / f.stem)
+                if not imgs:
+                    lines.append(f"SKIP {f.name:22} {a.id:16} no images")
+                    continue
+                ans = "|".join(str(x) for x in imgs[:2])
             t = time.time()
             try:
-                outs = cv.run_action(a, [f], lambda v, m: None, ANSWERS.get(a.id))
+                outs = cv.run_action(a, [f], lambda v, m: None, ans)
                 ok = all(Path(o).exists() and (Path(o).is_dir() or Path(o).stat().st_size > 0) for o in outs)
                 lines.append(f"{'OK ' if ok else 'BAD'} {f.name:22} {a.id:16} {time.time() - t:5.1f}s "
                              f"{[Path(o).name for o in outs]}")
@@ -111,6 +118,65 @@ def shots(out: Path) -> int:
             qa.processEvents()
             p.grab().save(str(out / f"2_panel_{i}.png"))
             p.close()
+    # اختبار: السحب أكثر من مرة متتالية (كان يتوقف بعد أول مرة)
+    from PySide6.QtCore import QCoreApplication, QEvent
+    ui = []
+    for k in range(3):
+        b.open_files([S / "صورة.jpg"])
+        qa.processEvents()
+        ok = b.panel is not None and b.panel.isVisible()
+        ui.append(f"drop {k + 1}: {'OK' if ok else 'FAIL'}")
+        b.panel.close()
+        b.show_toast("تم ✓", S / "صورة.jpg", detail="x")
+        b.toast.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        qa.processEvents()
+    (out / "ui.txt").write_text("\n".join(ui), encoding="utf-8")
+    from . import pickers
+    pp = pickers.PagePicker(S / "ملف.pdf", "اختيار صفحات وحفظها في ملف", "حفظ المحدد")
+    pp.show()
+    for _ in range(20):
+        qa.processEvents()
+    pp.grid.item(0).setSelected(True)
+    pp.grid.item(2).setSelected(True)
+    qa.processEvents()
+    pp.grab().save(str(out / "6_pages.png"))
+    pp.close()
+    fp = pickers.FramePicker(S / "فيديو.mov", "اختيار لقطات من الفيديو")
+    fp.show()
+    import time as _t
+    end = _t.time() + 25
+    while _t.time() < end and fp.grid.item(fp.N - 1).icon().pixmap(10, 10).toImage().pixelColor(5, 5).name() == "#f1f5f9":
+        qa.processEvents()
+        _t.sleep(0.05)
+    fp.slider.setValue(52)
+    for _ in range(40):
+        qa.processEvents()
+        _t.sleep(0.05)
+    fp.add_current()
+    fp.grid.item(5).setSelected(True)
+    qa.processEvents()
+    fp.grab().save(str(out / "7_frames.png"))
+    fp.done(0)
+    rp = pickers.FramePicker(S / "فيديو.mov", "قص جزء من الفيديو", mode="range")
+    rp.show()
+    rp.slider.setValue(20)
+    rp.set_edge("start")
+    rp.slider.setValue(75)
+    rp.set_edge("end")
+    for _ in range(40):
+        qa.processEvents()
+        _t.sleep(0.05)
+    rp.grab().save(str(out / "8_range.png"))
+    rp.done(0)
+    imgs = cv.images_inside(S / "عرض تجريبي.pptx", out / "tmp_shot_imgs") if (S / "عرض تجريبي.pptx").exists() else []
+    if imgs:
+        ip = pickers.ImagePicker(imgs, "اختيار صور من داخل الملف")
+        ip.show()
+        ip.grid.item(0).setSelected(True)
+        qa.processEvents()
+        ip.grab().save(str(out / "9_images.png"))
+        ip.close()
     t = A.Toast("تم ✓", "فيديو_مضغوط.mp4\n45.2 م.ب ← 8.1 م.ب  (توفير 82٪)", S / "صورة.jpg")
     t.show()
     qa.processEvents()
@@ -124,4 +190,4 @@ def shots(out: Path) -> int:
     w.show()
     qa.processEvents()
     w.grab().save(str(out / "4_welcome.png"))
-    return 0
+    return 0 if all("OK" in x for x in ui) else 1

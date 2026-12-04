@@ -112,6 +112,7 @@ class Action:
     each: bool = True             # ينفّذ على كل ملف لحاله
     same_ext: tuple = ()          # يختفي لو كل الملفات أصلًا بهالصيغة
     only_ext: tuple = ()          # يظهر فقط لهالصيغ
+    pick: str | None = None       # اختيار بصري قبل التنفيذ: "pages" للصفحات أو "frames" للقطات الفيديو
     extra: dict = field(default_factory=dict)
 
 
@@ -130,6 +131,8 @@ def actions_for(files: list[Path]) -> list[Action]:
     res = []
     for a in ACTIONS:
         if a.multi_only and len(files) < 2:
+            continue
+        if a.pick and len(files) > 1:
             continue
         if a.only_ext and not all(f.suffix.lower() in a.only_ext for f in files):
             continue
@@ -153,10 +156,10 @@ def run_action(a: Action, files: list[Path], progress_cb: Progress, answer: str 
         for i, f in enumerate(files):
             def sub(v, msg, i=i):
                 progress((i + v) / n, f"{msg} ({i + 1}/{n})" if n > 1 else msg)
-            r = a.fn(f, sub, answer) if a.ask else a.fn(f, sub)
+            r = a.fn(f, sub, answer) if (a.ask or a.pick) else a.fn(f, sub)
             outs += r if isinstance(r, list) else [r]
     else:
-        r = a.fn(files, progress, answer) if a.ask else a.fn(files, progress)
+        r = a.fn(files, progress, answer) if (a.ask or a.pick) else a.fn(files, progress)
         outs += r if isinstance(r, list) else [r]
     progress(1.0, "تم")
     return outs
@@ -252,7 +255,7 @@ def parse_pages(text: str, n: int) -> list[int]:
             if 1 <= int(part) <= n:
                 pages.append(int(part) - 1)
     if not pages:
-        raise RuntimeError("تعذّر فهم أرقام الصفحات")
+        raise RuntimeError("الصفحات المختارة غير موجودة في الملف")
     return pages
 
 
@@ -319,8 +322,7 @@ def pdf_split(f, progress):
     return folder
 
 
-@action("pdf_extract", "استخراج صفحات محددة…", "فصل ودمج", {"pdf"},
-        ask="اكتب أرقام الصفحات المطلوبة\nمثال: 1-3, 5, 8")
+@action("pdf_extract", "اختيار صفحات وحفظها في ملف…", "فصل ودمج", {"pdf"}, pick="pages")
 def pdf_extract(f, progress, answer):
     fz = _fitz()
     doc = fz.open(f)
@@ -334,8 +336,7 @@ def pdf_extract(f, progress, answer):
     return dst
 
 
-@action("pdf_delete", "حذف صفحات…", "فصل ودمج", {"pdf"},
-        ask="اكتب أرقام الصفحات المراد حذفها\nمثال: 2, 4-6")
+@action("pdf_delete", "حذف صفحات تختارها…", "فصل ودمج", {"pdf"}, pick="pages")
 def pdf_delete(f, progress, answer):
     fz = _fitz()
     doc = fz.open(f)
@@ -420,6 +421,17 @@ action("vid_to_mp3", "استخراج الصوت MP3", "تحويل الصيغة",
     lambda f, p: _vid(f, p, ["-vn", "-c:a", "libmp3lame", "-q:a", "2"], ".mp3", "", "جاري استخراج الصوت"))
 
 
+@action("vid_gif_range", "GIF من جزء تختاره…", "تحويل الصيغة", {"vid"}, pick="range")
+def vid_gif_range(f, progress, answer):
+    s_, e_ = (answer or "0-5").split("-", 1)
+    start, end = float(s_), float(e_)
+    vf = "fps=12,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer"
+    dst = out_path(f, ".gif")
+    run_ffmpeg(["-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(f), "-filter_complex", vf,
+                "-loop", "0", str(dst)], end - start, progress, "جاري صنع GIF")
+    return dst
+
+
 @action("vid_to_gif", "إلى GIF (أول ١٥ ثانية)", "تحويل الصيغة", {"vid"})
 def vid_to_gif(f, progress):
     vf = "fps=12,scale=480:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer"
@@ -440,25 +452,27 @@ action("vid_mute", "حذف الصوت من الفيديو", "الجودة وال
     lambda f, p: _vid(f, p, ["-an", "-c:v", "copy"], f.suffix.lower(), "بدون_صوت", "جاري حذف الصوت"))
 
 
-@action("vid_shot", "لقطة شاشة (من منتصف الفيديو)", "لقطات", {"vid"})
-def vid_shot(f, progress):
-    d = media_duration(f)
-    progress(0.3, "جاري أخذ لقطة")
-    dst = out_path(f, ".png", "لقطة")
-    run_ffmpeg(["-ss", f"{d / 2:.2f}", "-i", str(f), "-frames:v", "1", str(dst)], 0, progress, "")
-    return dst
+@action("vid_pick", "اختيار لقطات من الفيديو…", "لقطات", {"vid"}, pick="frames")
+def vid_pick(f, progress, answer):
+    times = [float(x) for x in (answer or "").split(",") if x.strip()]
+    if not times:
+        raise RuntimeError("لم تختر أي لقطة")
+    outs = []
+    for i, t in enumerate(times):
+        progress(i / len(times), "جاري حفظ اللقطات")
+        dst = out_path(f, ".png", f"لقطة_{int(t) // 60:02d}-{int(t) % 60:02d}")
+        run_ffmpeg(["-ss", f"{t:.3f}", "-i", str(f), "-frames:v", "1", str(dst)], 0, progress, "")
+        if dst.exists():
+            outs.append(dst)
+    if not outs:
+        raise RuntimeError("تعذّر حفظ اللقطات")
+    return outs
 
 
-@action("vid_shot_at", "لقطة شاشة عند ثانية محددة…", "لقطات", {"vid"},
-        ask="في أي ثانية تريد اللقطة؟\nمثال: 12  أو  1:30")
-def vid_shot_at(f, progress, answer):
-    a = (answer or "0").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")).strip()
-    parts = [float(x) for x in a.split(":")]
-    t = sum(v * 60 ** i for i, v in enumerate(reversed(parts)))
-    dst = out_path(f, ".png", f"لقطة_{int(t)}ث")
-    run_ffmpeg(["-ss", f"{t:.2f}", "-i", str(f), "-frames:v", "1", str(dst)], 0, progress, "")
-    if not dst.exists():
-        raise RuntimeError("الوقت المحدد يتجاوز مدة الفيديو")
+def video_thumb(f: Path, t: float, dst: Path, width=480) -> Path:
+    """لقطة صغيرة سريعة لعرضها في نافذة الاختيار."""
+    subprocess.run([ffmpeg_exe(), "-hide_banner", "-y", "-ss", f"{t:.3f}", "-i", str(f), "-frames:v", "1",
+                    "-vf", f"scale={width}:-2", "-q:v", "4", str(dst)], capture_output=True, creationflags=_NO_WINDOW)
     return dst
 
 
@@ -559,13 +573,31 @@ def office_to_pdf(f, progress):
     return office_pdf(f, out_path(f, ".pdf"))
 
 
+_PDF_CACHE = Path(tempfile.gettempdir()) / "sigha_cache"
+
+
+def cached_pdf(f: Path) -> Path:
+    """نسخة PDF من ملف الأوفيس، محفوظة مؤقتًا عشان نافذة الاختيار والتنفيذ ما يحولونه مرتين."""
+    import hashlib
+    st = f.stat()
+    key = hashlib.md5(f"{f.resolve()}|{st.st_mtime}|{st.st_size}".encode()).hexdigest()
+    _PDF_CACHE.mkdir(exist_ok=True)
+    dst = _PDF_CACHE / f"{key}.pdf"
+    if not dst.exists():
+        tmp = _PDF_CACHE / f"{key}.part.pdf"
+        office_pdf(f, tmp)
+        tmp.replace(dst)
+    return dst
+
+
 def via_pdf(fn):
     """يشغّل أداة PDF على ملف أوفيس: يحوله لـ PDF مؤقت ثم ينقل النتائج جنب الملف الأصلي."""
     def wrapped(f, progress, *ans):
         tmp = Path(tempfile.mkdtemp(prefix="sigha_"))
         try:
             progress(0.05, "جاري قراءة الملف")
-            pdf = office_pdf(f, tmp / (f.stem + ".pdf"))
+            pdf = tmp / (f.stem + ".pdf")
+            shutil.copy(cached_pdf(f), pdf)
             r = fn(pdf, lambda v, m: progress(0.4 + 0.6 * v, m), *ans)
             outs = []
             for o in (r if isinstance(r, list) else [r]):
@@ -631,24 +663,25 @@ action("office_jpg", "إلى صور JPG (كل صفحة أو شريحة)", "تح�
 action("office_txt", "استخراج النص", "تحويل الصيغة", {"office"})(via_pdf(lambda f, p: pdf_to_txt(f, p)))
 action("office_shot", "لقطة للصفحة أو الشريحة الأولى", "لقطات", {"office"})(
     via_pdf(lambda f, p: _pdf_to_images(f, p, ".png", first_only=True, tag="لقطة")))
-action("office_shot_n", "لقطة لصفحة أو شريحة محددة…", "لقطات", {"office"},
-       ask="رقم الصفحة أو الشريحة؟\nمثال: 3")(lambda f, p, ans: via_pdf(_page_shot)(f, p, ans))
-action("pdf_shot_n", "لقطة لصفحة محددة…", "لقطات", {"pdf"},
-       ask="رقم الصفحة؟\nمثال: 3")(lambda f, p, ans: _page_shot(f, p, ans))
+action("office_shot_n", "لقطات لصفحات أو شرائح تختارها…", "لقطات", {"office"},
+       pick="pages")(lambda f, p, ans: via_pdf(_page_shot)(f, p, ans))
+action("pdf_shot_n", "لقطات لصفحات تختارها…", "لقطات", {"pdf"}, pick="pages")(
+    lambda f, p, ans: _page_shot(f, p, ans))
 action("office_split", "فصل كل صفحة أو شريحة في PDF", "فصل ودمج", {"office"})(via_pdf(lambda f, p: pdf_split(f, p)))
-action("office_extract", "استخراج صفحات أو شرائح محددة كـ PDF…", "فصل ودمج", {"office"},
-       ask="اكتب أرقام الصفحات أو الشرائح\nمثال: 1-3, 5")(via_pdf(lambda f, p, a: pdf_extract(f, p, a)))
+action("office_extract", "اختيار صفحات أو شرائح وحفظها PDF…", "فصل ودمج", {"office"}, pick="pages")(via_pdf(lambda f, p, a: pdf_extract(f, p, a)))
 
 
 def _page_shot(f, progress, answer):
     doc = _fitz().open(f)
-    n = int((answer or "1").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")).strip())
-    if not 1 <= n <= doc.page_count:
-        raise RuntimeError(f"الملف فيه {doc.page_count} صفحة فقط")
-    pix = doc[n - 1].get_pixmap(dpi=200, alpha=False)
-    dst = out_path(f, ".png", f"صفحة_{n}")
-    pix.save(dst)
-    return dst
+    pages = parse_pages(answer or "1", doc.page_count)
+    outs = []
+    for i, n in enumerate(pages):
+        progress(i / len(pages), "جاري حفظ اللقطات")
+        pix = doc[n].get_pixmap(dpi=200, alpha=False)
+        dst = out_path(f, ".png", f"صفحة_{n + 1}")
+        pix.save(dst)
+        outs.append(dst)
+    return outs
 
 
 OOXML = (".docx", ".pptx", ".xlsx")
@@ -691,40 +724,85 @@ def ooxml_compress(f, progress):
     return dst
 
 
-@action("ooxml_images", "استخراج كل الصور من الملف", "لقطات", {"office"}, only_ext=OOXML)
-def ooxml_images(f, progress):
-    folder = unique(f.with_name(f.stem + "_الصور"))
+def _ooxml_images_to(f: Path, folder: Path, progress) -> list[Path]:
+    outs = []
     with zipfile.ZipFile(f) as z:
-        media = [n for n in z.namelist() if n.startswith(MEDIA_DIRS)]
-        if not media:
-            raise RuntimeError("لا توجد صور داخل الملف")
-        folder.mkdir()
+        media = [n for n in z.namelist() if n.startswith(MEDIA_DIRS)
+                 and Path(n).suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp")]
         for i, n in enumerate(media):
-            progress(i / len(media), "جاري استخراج الصور")
-            (folder / f"صورة_{i + 1:03d}{Path(n).suffix.lower()}").write_bytes(z.read(n))
-    return folder
+            progress(i / max(len(media), 1), "جاري استخراج الصور")
+            folder.mkdir(parents=True, exist_ok=True)
+            dst = folder / f"صورة_{i + 1:03d}{Path(n).suffix.lower()}"
+            dst.write_bytes(z.read(n))
+            outs.append(dst)
+    return outs
 
 
-@action("pdf_images", "استخراج كل الصور من الملف", "لقطات", {"pdf"})
-def pdf_images(f, progress):
+def _pdf_images_to(f: Path, folder: Path, progress) -> list[Path]:
     doc = _fitz().open(f)
-    folder = unique(f.with_name(f.stem + "_الصور"))
-    seen, k = set(), 0
+    seen, outs = set(), []
     for pi, pg in enumerate(doc):
         progress(pi / doc.page_count, "جاري استخراج الصور")
         for img in pg.get_images(full=True):
             if img[0] in seen:
                 continue
             seen.add(img[0])
-            info = doc.extract_image(img[0])
-            if not info or info.get("width", 0) < 40:
+            try:
+                info = doc.extract_image(img[0])
+            except Exception:
                 continue
-            folder.mkdir(exist_ok=True)
-            k += 1
-            (folder / f"صورة_{k:03d}.{info['ext']}").write_bytes(info["image"])
-    if not k:
+            if not info or info.get("width", 0) < 40 or info.get("height", 0) < 40:
+                continue
+            folder.mkdir(parents=True, exist_ok=True)
+            dst = folder / f"صورة_{len(outs) + 1:03d}.{info['ext']}"
+            dst.write_bytes(info["image"])
+            outs.append(dst)
+    return outs
+
+
+def images_inside(f: Path, folder: Path, progress=lambda v, m: None) -> list[Path]:
+    """كل الصور داخل ملف PDF أو أوفيس، في مجلد مؤقت (لنافذة الاختيار)."""
+    fn = _pdf_images_to if kind_of(f) == "pdf" else _ooxml_images_to
+    return fn(f, folder, progress)
+
+
+def _all_images(f, progress):
+    folder = unique(f.with_name(f.stem + "_الصور"))
+    if not images_inside(f, folder, progress):
         raise RuntimeError("لا توجد صور داخل الملف")
     return folder
+
+
+action("ooxml_images", "استخراج كل الصور من الملف", "لقطات", {"office"}, only_ext=OOXML)(_all_images)
+action("pdf_images", "استخراج كل الصور من الملف", "لقطات", {"pdf"})(_all_images)
+
+
+@action("images_pick", "اختيار صور من داخل الملف…", "لقطات", {"pdf", "office"}, pick="images",
+        only_ext=(".pdf",) + OOXML)
+def images_pick(f, progress, answer):
+    chosen = [Path(x) for x in (answer or "").split("|") if x]
+    if not chosen:
+        raise RuntimeError("لم تختر أي صورة")
+    if len(chosen) == 1:
+        dst = out_path(f, chosen[0].suffix, "صورة")
+        shutil.copy(chosen[0], dst)
+        return dst
+    folder = unique(f.with_name(f.stem + "_الصور"))
+    folder.mkdir()
+    for i, c in enumerate(chosen):
+        progress(i / len(chosen), "جاري حفظ الصور")
+        shutil.copy(c, folder / f"صورة_{i + 1:03d}{c.suffix}")
+    return folder
+
+
+@action("pdf_rotate_pick", "تدوير صفحات تختارها…", "فصل ودمج", {"pdf"}, pick="pages")
+def pdf_rotate_pick(f, progress, answer):
+    doc = _fitz().open(f)
+    for i in parse_pages(answer or "", doc.page_count):
+        doc[i].set_rotation((doc[i].rotation + 90) % 360)
+    dst = out_path(f, ".pdf", "مدور")
+    doc.save(dst, garbage=3, deflate=True)
+    return dst
 
 
 @action("pdf_lock", "حماية بكلمة مرور…", "فصل ودمج", {"pdf"}, ask="اكتب كلمة المرور الجديدة للملف")
@@ -775,8 +853,7 @@ def _trim(f, progress, answer, audio=False):
 
 
 # ملاحظة: -to بعد -ss قبل -i يحسب من بداية الملف في ffmpeg الحديث
-action("vid_trim", "قص جزء من الفيديو…", "فصل ودمج", {"vid"},
-       ask="من أي ثانية إلى أي ثانية؟\nمثال: 0:10-0:25")(lambda f, p, a: _trim(f, p, a))
+action("vid_trim", "قص جزء من الفيديو…", "فصل ودمج", {"vid"}, pick="range")(lambda f, p, a: _trim(f, p, a))
 action("aud_trim", "قص جزء من الصوت…", "فصل ودمج", {"aud"},
        ask="من أي ثانية إلى أي ثانية؟\nمثال: 0:10-0:25")(lambda f, p, a: _trim(f, p, a, audio=True))
 action("vid_rotate", "تدوير الفيديو ٩٠°", "الجودة والحجم", {"vid"})(

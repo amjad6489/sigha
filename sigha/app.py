@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGrap
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
+import tempfile
 import threading
 from datetime import date
 
@@ -32,6 +33,16 @@ def res(name: str) -> str:
         if p.exists():
             return str(p)
     return ""
+
+
+def close_safe(w):
+    """يسكّر النافذة لو كانت للحين موجودة (النوافذ تنحذف تلقائيًا بعد ما تتسكّر)."""
+    try:
+        from shiboken6 import isValid
+        if w is not None and isValid(w):
+            w.close()
+    except Exception:
+        pass
 
 
 def reveal(path: Path):
@@ -261,17 +272,17 @@ class Bubble(QWidget):
         files = [f for f in files if f.exists()]
         if not files:
             return
-        if self.panel:
-            self.panel.close()
-        if self.toast:
-            self.toast.close()
+        close_safe(self.panel)
+        close_safe(self.toast)
         self.panel = ActionPanel(self, files)
         self.panel.chosen.connect(lambda a: self.start(a, files))
         self.panel.show_near(self)
         self.raise_()
 
-    def start(self, action, files):
-        answer = None
+    def start(self, action, files, answer=None):
+        if action.pick and answer is None:
+            self.pick(action, files)
+            return
         if action.ask:
             dlg = QInputDialog(None)
             dlg.setWindowFlag(Qt.WindowStaysOnTopHint)
@@ -300,6 +311,66 @@ class Bubble(QWidget):
         self.before = sum(size_of(f) for f in files)
         self.current = cv.label_for(action, files).rstrip("…")
         self.thread.start()
+
+    def pick(self, action, files):
+        from . import pickers
+        f = files[0]
+        title = cv.label_for(action, files).rstrip("…")
+        if action.pick in ("frames", "range"):
+            dlg = pickers.FramePicker(f, title, mode=action.pick)
+            if dlg.exec() and dlg.answer:
+                self.start(action, files, dlg.answer)
+            return
+        if action.pick == "images":
+            self.prepare(lambda: cv.images_inside(f, Path(tempfile.mkdtemp(prefix="sigha_imgs_"))),
+                         lambda imgs: self._open_images(imgs, action, files, title), "تجهيز الصور")
+            return
+        unit = "شريحة" if f.suffix.lower() in cv.SLIDES else "صفحة"
+        verb = {"pdf_delete": "حذف المحدد"}.get(action.id, "حفظ المحدد")
+        if "لقطات" in action.label:
+            verb = "حفظ صور المحدد"
+
+        def open_picker(pdf):
+            dlg = pickers.PagePicker(Path(pdf), title, verb, unit)
+            if dlg.exec() and dlg.answer:
+                self.start(action, files, dlg.answer)
+
+        if cv.kind_of(f) == "pdf":
+            open_picker(f)
+            return
+        # ملف أوفيس: نحوله لـ PDF بالخلفية أول عشان نعرض صفحاته
+        self.prepare(lambda: cv.cached_pdf(f), open_picker, "تجهيز المعاينة")
+
+    def prepare(self, job, then, label):
+        """يشغّل تجهيزًا بطيئًا بالخلفية (والحلقة تدور على الأيقونة) ثم يفتح نافذة الاختيار."""
+        if not hasattr(self, "pbridge"):
+            self.pbridge = Bridge()
+            self.pbridge.failed.connect(self.on_failed)
+            self.pbridge.found.connect(lambda r: (self._idle(), self._then(r)))
+        self._then = then
+        self.busy = (0.3, "")
+        self.current = label
+        self.update()
+
+        def work():
+            try:
+                self.pbridge.found.emit(job())
+            except Exception as e:
+                self.pbridge.failed.emit(str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_images(self, imgs, action, files, title):
+        from . import pickers
+        if not imgs:
+            self.show_toast("لا توجد صور داخل الملف", None)
+            return
+        dlg = pickers.ImagePicker(imgs, title)
+        if dlg.exec() and dlg.answer:
+            self.start(action, files, dlg.answer)
+
+    def _idle(self):
+        self.busy = None
+        self.update()
 
     def on_progress(self, v, msg):
         self.busy = (v, msg)
@@ -330,8 +401,7 @@ class Bubble(QWidget):
             self.show_toast("تعذّر التنفيذ", None, detail=msg[:300], error=True)
 
     def show_progress(self):
-        if self.toast:
-            self.toast.close()
+        close_safe(self.toast)
         self.toast = Toast(f"جارٍ التنفيذ: {getattr(self, 'current', '')}", "", None,
                            cancel=lambda: cv.CANCEL.set())
         self.toast.show_near(self)
@@ -362,8 +432,7 @@ class Bubble(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def on_update(self, info):
-        if self.toast:
-            self.toast.close()
+        close_safe(self.toast)
         self.toast = UpdateCard(info, self.install_update)
         self.toast.show_near(self)
 
@@ -390,8 +459,7 @@ class Bubble(QWidget):
         QTimer.singleShot(300, QApplication.quit)
 
     def show_toast(self, title, path, detail="", error=False):
-        if self.toast:
-            self.toast.close()
+        close_safe(self.toast)
         self.toast = Toast(title, detail, path, error)
         self.toast.show_near(self)
 

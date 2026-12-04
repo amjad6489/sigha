@@ -471,6 +471,8 @@ KIND_COLOR = {"img": "#DCFCE7", "pdf": "#FEE2E2", "vid": "#E0E7FF", "aud": "#FEF
               "zip": "#F3E8FF", "other": "#E2E8F0"}
 
 PANEL_CSS = f"""
+QDialog {{ background: #F8FAFC; }}
+QLabel {{ color: {INK}; }}
 #card {{ background: {CARD}; border-radius: 18px; }}
 QLabel#title {{ color: {INK}; font-size: 15px; font-weight: 700; }}
 QLabel#sub {{ color: {MUTED}; font-size: 12px; }}
@@ -768,7 +770,25 @@ def set_autostart(on: bool):
 
 
 # ------------------------------------------------------------------ البداية
+def force_light(app):
+    """ألوان الأداة فاتحة دائمًا: في الوضع الداكن بالويندوز كان النص يطلع أبيض على خلفية بيضاء."""
+    try:
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    except Exception:
+        pass
+    from PySide6.QtGui import QPalette
+    pal = QPalette()
+    for role, col in ((QPalette.Window, "#F8FAFC"), (QPalette.WindowText, INK), (QPalette.Base, "#FFFFFF"),
+                      (QPalette.AlternateBase, "#F1F5F9"), (QPalette.Text, INK), (QPalette.Button, "#FFFFFF"),
+                      (QPalette.ButtonText, INK), (QPalette.ToolTipBase, "#FFFFFF"), (QPalette.ToolTipText, INK),
+                      (QPalette.PlaceholderText, MUTED), (QPalette.Highlight, "#6366F1"),
+                      (QPalette.HighlightedText, "#FFFFFF"), (QPalette.Link, "#4F46E5")):
+        pal.setColor(role, QColor(col))
+    app.setPalette(pal)
+
+
 def load_fonts(app):
+    force_light(app)
     fam = None
     for fn in ("Cairo-Regular.ttf", "Cairo-Bold.ttf"):
         fp = res("fonts/" + fn)

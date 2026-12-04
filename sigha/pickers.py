@@ -17,6 +17,7 @@ INK, MUTED = "#0F172A", "#64748B"
 
 CSS = f"""
 QDialog {{ background: #F8FAFC; }}
+QLabel {{ color: {INK}; }}
 QLabel#h {{ color: {INK}; font-size: 17px; font-weight: 700; }}
 QLabel#sub {{ color: {MUTED}; font-size: 12px; }}
 QListWidget {{ background: transparent; border: none; outline: none; }}

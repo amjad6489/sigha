@@ -310,6 +310,7 @@ class FramePicker(Base):
         for i in range(self.grid.count()):
             if abs(self.grid.item(i).data(Qt.UserRole) - t) < 0.05:
                 self.grid.item(i).setSelected(True)
+                self.grid.scrollToItem(self.grid.item(i))
                 return
         pm = self.prev.pixmap()
         icon = QIcon(pm.scaled(self.TW, int(self.TW * 9 / 16), Qt.KeepAspectRatio, Qt.SmoothTransformation)) \

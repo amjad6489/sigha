@@ -20,7 +20,7 @@ jobs:
       - name: Build app
         run: >
           pyinstaller --noconfirm --windowed --name Sigha --icon assets/icon.ico
-          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif --collect-data certifi
+          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif --collect-data certifi --collect-binaries onnxruntime
           --collect-submodules pdf2docx --hidden-import win32com.client --hidden-import pythoncom
           run.py
       - name: Install LibreOffice (for Office test files)
@@ -65,7 +65,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --windowed --name Sigha --icon assets/icon.icns
           --osx-bundle-identifier app.sigha
-          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif --collect-data certifi
+          --add-data "assets:assets" --collect-all imageio_ffmpeg --collect-all pillow_heif --collect-data certifi --collect-binaries onnxruntime
           --collect-submodules pdf2docx run.py
       - name: Allow controlling PowerPoint (for exact PDF export)
         run: |

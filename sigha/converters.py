@@ -949,4 +949,35 @@ def adapt(t: str, files: list[Path]) -> str:
     return t.replace("للصفحة أو الشريحة", "للصفحة").replace("صفحة أو شريحة", "صفحة").replace("صفحات أو شرائح", "صفحات").replace("الصفحة أو الشريحة", "الصفحة").replace("الصفحات أو الشرائح", "الصفحات")
 
 
-GROUP_ORDER = ["تحويل الصيغة", "لقطات", "الجودة والحجم", "فصل ودمج", "ضغط وفك"]
+GROUP_ORDER = ["تحويل الصيغة", "تعديل", "لقطات", "الجودة والحجم", "فصل ودمج", "ضغط وفك"]
+
+
+# ---------------------------------------------------------------- التعديل
+@action("img_edit", "تغبيش وكتابة وملصقات…", "تعديل", {"img"}, pick="edit")
+def img_edit(f, progress, answer):
+    from . import edit
+    progress(0.3, "جاري حفظ التعديلات")
+    ext = ".jpg" if f.suffix.lower() in (".jpg", ".jpeg", ".heic", ".heif") else ".png"
+    return edit.apply_edits(f, answer, out_path(f, ext, "معدل"))
+
+
+@action("img_nobg", "إزالة الخلفية", "تعديل", {"img"})
+def img_nobg(f, progress):
+    from . import edit
+    progress(0.02, "جاري التجهيز")
+    im = edit.remove_background(_open_image(f), progress)
+    dst = out_path(f, ".png", "بدون_خلفية")
+    im.save(dst, "PNG", optimize=True)
+    return dst
+
+
+@action("vid_blur", "تغبيش جزء من الفيديو…", "تعديل", {"vid"}, pick="vblur")
+def vid_blur(f, progress, answer):
+    import json
+    from . import edit
+    regions = json.loads(answer)
+    graph, last = edit.vblur_filter(regions)
+    dst = out_path(f, ".mp4", "مغبش")
+    run_ffmpeg(["-i", str(f), "-filter_complex", graph, "-map", last, "-map", "0:a?", *H264, "-crf", "19",
+                *AAC, str(dst)], media_duration(f), progress, "جاري التغبيش")
+    return dst

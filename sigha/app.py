@@ -321,6 +321,16 @@ class Bubble(QWidget):
             if dlg.exec() and dlg.answer:
                 self.start(action, files, dlg.answer)
             return
+        if action.pick == "edit":
+            dlg = pickers.ImageEditor(f, title)
+            if dlg.exec() and dlg.answer:
+                self.start(action, files, dlg.answer)
+            return
+        if action.pick == "vblur":
+            dlg = pickers.VideoBlurPicker(f, title)
+            if dlg.exec() and dlg.answer:
+                self.start(action, files, dlg.answer)
+            return
         if action.pick == "images":
             self.prepare(lambda: cv.images_inside(f, Path(tempfile.mkdtemp(prefix="sigha_imgs_"))),
                          lambda imgs: self._open_images(imgs, action, files, title), "تجهيز الصور")
@@ -465,7 +475,7 @@ class Bubble(QWidget):
 
 
 # ------------------------------------------------------------------ قائمة الخيارات
-GROUP_ICON = {"تحويل الصيغة": "🔄", "لقطات": "📸", "الجودة والحجم": "🗜️", "فصل ودمج": "✂️", "ضغط وفك": "📦"}
+GROUP_ICON = {"تحويل الصيغة": "🔄", "تعديل": "✏️", "لقطات": "📸", "الجودة والحجم": "🗜️", "فصل ودمج": "✂️", "ضغط وفك": "📦"}
 KIND_ICON = {"img": "🖼️", "pdf": "📄", "vid": "🎬", "aud": "🎵", "office": "📊", "zip": "📦", "other": "📁"}
 KIND_COLOR = {"img": "#DCFCE7", "pdf": "#FEE2E2", "vid": "#E0E7FF", "aud": "#FEF3C7", "office": "#DBEAFE",
               "zip": "#F3E8FF", "other": "#E2E8F0"}

@@ -7,3 +7,5 @@ imageio-ffmpeg>=0.5
 pdf2docx>=0.5.8
 pywin32>=306; sys_platform == "win32"
 certifi>=2024
+onnxruntime>=1.18
+numpy>=1.26

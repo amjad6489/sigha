@@ -13,7 +13,10 @@ from . import converters as cv
 
 ANSWERS = {"pdf_extract": "1-2, 4", "pdf_delete": "2", "vid_pick": "1.5,5", "office_extract": "1-2",
            "office_shot_n": "1,2", "pdf_shot_n": "1,3", "pdf_lock": "1234", "vid_trim": "2-6.5", "vid_gif_range": "1-3", "pdf_rotate_pick": "1,3",
-           "aud_trim": "1-4", "img_width": "800"}
+           "aud_trim": "1-4", "img_width": "800",
+           "img_edit": '[{"t":"blur","r":[300,300,800,500]},{"t":"text","x":1500,"y":1700,"s":160,"c":"#FFFFFF","txt":"تجربة الكتابة"},'
+                       '{"t":"sticker","x":2500,"y":500,"s":300,"e":"🔥"}]',
+           "vid_blur": '[{"r":[0.1,0.1,0.4,0.4],"s":2,"e":5},{"r":[0.6,0.6,0.3,0.3],"s":0,"e":12}]'}
 
 
 def make_samples(S: Path, office_dir: Path | None):
@@ -186,6 +189,28 @@ def shots(out: Path) -> int:
     u.show()
     qa.processEvents()
     u.grab().save(str(out / "5_update.png"))
+    ed = pickers.ImageEditor(S / "صورة.jpg", "تغبيش وكتابة وملصقات")
+    ed.show()
+    for op in __import__("json").loads(ANSWERS["img_edit"]):
+        ed.add(op)
+    ed.set_mode("sticker")
+    qa.processEvents()
+    ed.grab().save(str(out / "11_editor.png"))
+    ed.close()
+    vb = pickers.VideoBlurPicker(S / "فيديو.mov", "تغبيش جزء من الفيديو")
+    vb.show()
+    vb.slider.setValue(30)
+    for _ in range(40):
+        qa.processEvents()
+        _t.sleep(0.05)
+    vb.prev.cur = (0.1, 0.15, 0.35, 0.4)
+    vb.set_edge("start")
+    vb.add_region()
+    vb.prev.cur = (0.55, 0.55, 0.3, 0.3)
+    vb.changed()
+    qa.processEvents()
+    vb.grab().save(str(out / "12_vblur.png"))
+    vb.done(0)
     ab = A.AboutDialog()
     ab.show()
     qa.processEvents()

@@ -30,7 +30,7 @@ jobs:
         run: |
           $env:PATH = "C:\Program Files\LibreOffice\program;" + $env:PATH
           $p = Start-Process dist\Sigha\Sigha.exe -ArgumentList "--selftest", "$PWD\selftest", "$PWD\tests" -Wait -PassThru
-          Get-Content selftest\report.txt -Encoding UTF8
+          if (Test-Path selftest\report.txt) { Get-Content selftest\report.txt -Encoding UTF8 } else { Get-Content selftest\progress.txt -Encoding UTF8 }
           $s = Start-Process dist\Sigha\Sigha.exe -ArgumentList "--shots", "$PWD\selftest" -Wait -PassThru
           $n = Start-Process dist\Sigha\Sigha.exe -ArgumentList "--netcheck", "$PWD\selftest\net.txt" -Wait -PassThru
           Get-Content selftest\net.txt -Encoding UTF8
@@ -42,6 +42,7 @@ jobs:
           path: |
             selftest/*.png
             selftest/report.txt
+            selftest/progress.txt
       - name: Build installer
         shell: pwsh
         run: |

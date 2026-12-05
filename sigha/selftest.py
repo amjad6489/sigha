@@ -46,11 +46,23 @@ def make_samples(S: Path, office_dir: Path | None):
 
 
 def run(out: Path, office_dir: Path | None = None) -> int:
+    # الكتابة على الصور تحتاج تطبيق Qt مثل ما يكون داخل الأداة
+    from PySide6.QtWidgets import QApplication
+    from . import app as A
+    qa = QApplication.instance() or QApplication(sys.argv[:1])
+    A.load_fonts(qa)
     out.mkdir(parents=True, exist_ok=True)
     S = out / "samples"
     shutil.rmtree(S, ignore_errors=True)
     S.mkdir()
-    lines, fails = [], 0
+    log = open(out / "progress.txt", "w", encoding="utf-8")
+
+    class _Lines(list):
+        def append(self, x):
+            super().append(x)
+            log.write(x + "\n")
+            log.flush()
+    lines, fails = _Lines(), 0
     try:
         make_samples(S, office_dir)
     except Exception:

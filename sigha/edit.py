@@ -15,6 +15,8 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPaint
 STICKERS = ["😀", "😂", "😍", "😎", "🤩", "🥳", "👍", "👏", "🙏", "💪", "🔥", "⭐", "✨", "❤️", "💙", "💚",
             "✅", "❌", "⚠️", "❓", "❗", "💡", "🎉", "🏆", "🥇", "📌", "📍", "👉", "👈", "👆", "👇", "🎯",
             "📚", "✏️", "🎓", "⏰", "🇸🇦", "☕", "🌟", "💯"]
+if sys.platform == "win32":  # الويندوز ما يرسم أعلام الدول (يطلع حرفين بدل العلم)
+    STICKERS = ["🌴" if e == "🇸🇦" else e for e in STICKERS]
 COLORS = ["#FFFFFF", "#0F172A", "#EF4444", "#F59E0B", "#22C55E", "#3B82F6", "#A855F7"]
 
 

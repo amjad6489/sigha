@@ -48,22 +48,30 @@ def _emoji_font(px: float) -> QFont:
     return f
 
 
-PREFERRED_FONTS = ["DIN Next LT W23", "DIN Next LT Arabic"]  # خط هوية المدرسة إن كان مثبتًا على الجهاز
-
-
 def default_font_family() -> str:
+    """خط هوية المدرسة (DIN Next العربي) إن كان مثبتًا، وإلا خط الأداة.
+    أسماؤه تختلف بين الماك والويندوز، فنبحث بالاسم الجزئي ونفضّل الوزن المتوسط."""
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
-    fams = set(QFontDatabase.families())
-    return next((f for f in PREFERRED_FONTS if f in fams), QApplication.font().family())
+    fams = QFontDatabase.families()
+    din = [f for f in fams if "din next" in f.lower() and ("w23" in f.lower() or "arabic" in f.lower())]
+    din.sort(key=lambda f: (0 if "medium" in f.lower() else 1 if "w23" == f.lower()[-3:] else 2, f))
+    return din[0] if din else QApplication.font().family()
 
 
 def _text_font(px: float, family: str | None = None) -> QFont:
+    """يرجع خطًا حقيقيًا من ملفات الخط المثبتة (أثقل وزن متوفر حتى العريض)، بدل عريض مصطنع
+    قد يجعل النظام يستبدل الخط بخط آخر."""
+    from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
-    f = QFont(QApplication.font())
-    if family:
-        f.setFamily(family)
-    f.setBold(True)
+    fam = family or QApplication.font().family()
+    styles = QFontDatabase.styles(fam)
+    style = next((st for want in ("Bold", "SemiBold", "Medium", "Regular", "Normal", "Book")
+                  for st in styles if st.lower().replace(" ", "") == want.lower()), styles[0] if styles else "")
+    f = QFontDatabase.font(fam, style, 12) if style else QFont(fam)
+    f.setFamily(fam)
+    if fam == QApplication.font().family():
+        f.setWeight(QFont.Bold)  # خط الأداة (Cairo) متغير الوزن، فالعريض فيه حقيقي
     f.setPixelSize(max(4, int(px)))
     return f
 
@@ -117,9 +125,19 @@ def render_ops(img: QImage, ops: list[dict], k: float = 1.0) -> QImage:
 
 
 def apply_edits(src: Path, answer: str, dst: Path):
+    """الصورة تُرسم في نافذة التعديل نفسها (بنفس خطوط المعاينة) ونحفظها هنا بالصيغة المناسبة.
+    وإن جاءت تعديلات فقط (مثل الاختبار الذاتي) نرسمها هنا."""
     from .converters import _open_image
-    ops = json.loads(answer)
-    img = render_ops(pil_to_qimage(_open_image(src)), ops)
+    data = json.loads(answer)
+    if isinstance(data, dict) and data.get("rendered"):
+        tmp = Path(data["rendered"])
+        img = QImage(str(tmp))
+        tmp.unlink(missing_ok=True)
+        if img.isNull():
+            raise RuntimeError("تعذّر حفظ الصورة")
+    else:
+        ops = data["ops"] if isinstance(data, dict) else data
+        img = render_ops(pil_to_qimage(_open_image(src)), ops)
     if dst.suffix.lower() in (".jpg", ".jpeg"):
         img = img.convertToFormat(QImage.Format_RGB32)
         ok = img.save(str(dst), "JPG", 95)
